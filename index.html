@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>I love you flower</title>
+<meta name="claude:search" content="An interactive 3D flower whose petals, stem and leaves are made of thousands of tiny 'I love you' phrases in 64 languages. Words fly in, form a bud and bloom. Drag to turn, scroll or pinch to zoom, type your own words and pick a petal colour. Word flower, text particle flower, typographic rose, Three.js.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1c050d;--ink:#ffeaf0;--soft:#e0a9b8;--hot:#ff86a8}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 17px/1.4 "EB Garamond",Georgia,serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+header{position:fixed;top:18px;left:22px;right:22px;pointer-events:none}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;font-weight:600;margin:0 0 6px}
+header p{margin:0;color:var(--soft);font-variant-numeric:tabular-nums}
+form{position:fixed;left:0;right:0;bottom:18px;margin:auto;width:max-content;max-width:calc(100% - 28px);display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center}
+input[type=text],button{height:44px;font:inherit;font-size:17px;border-radius:22px;border:1px solid #7d3a4d;background:#32101bee;color:var(--ink);padding:0 18px}
+input[type=text]{width:220px}
+input::placeholder{color:var(--soft)}
+input[type=color]{width:44px;height:44px;padding:4px;border:1px solid #7d3a4d;border-radius:22px;background:#32101b;cursor:pointer}
+input[type=color]::-webkit-color-swatch{border:0;border-radius:18px}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+button{cursor:pointer}
+button.go{background:var(--hot);border-color:var(--hot);color:#2a0712;font-weight:600}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="3D flower made of words. Drag to turn it."></canvas>
+<header>
+  <h1>I love you, in bloom</h1>
+  <p id="count">Gathering words…</p>
+</header>
+<form id="f">
+  <input type="text" id="words" maxlength="40" placeholder="Your own words" aria-label="Your own words">
+  <input type="color" id="tint" value="#ff6f9c" aria-label="Petal colour">
+  <button class="go" type="submit">Grow</button>
+</form>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+/* ---------- 1. THE WORDS ---------- */
+const PHRASES = `I love you|मैं तुमसे प्यार करता हूँ|আমি তোমাকে ভালোবাসি|நான் உன்னை காதலிக்கிறேன்|నేను నిన్ను ప్రేమిస్తున్నాను|माझं तुझ्यावर प्रेम आहे|હું તને પ્રેમ કરું છું|ਮੈਂ ਤੈਨੂੰ ਪਿਆਰ ਕਰਦਾ ਹਾਂ|ನಾನು ನಿನ್ನನ್ನು ಪ್ರೀತಿಸುತ್ತೇನೆ|ഞാൻ നിന്നെ സ്നേഹിക്കുന്നു|میں تم سے پیار کرتا ہوں|म तिमीलाई माया गर्छु|ମୁଁ ତୁମକୁ ଭଲ ପାଏ|මම ඔයාට ආදරෙයි|মই তোমাক ভাল পাওঁ|Te amo|Je t'aime|Ich liebe dich|Ti amo|Eu te amo|Ik hou van je|Jag älskar dig|Jeg elsker deg|Jeg elsker dig|Minä rakastan sinua|Ég elska þig|Kocham cię|Miluji tě|Ľúbim ťa|Szeretlek|Te iubesc|Volim te|Ljubim te|Я тебя люблю|Я тебе кохаю|Обичам те|Волим те|Σ' αγαπώ|Seni seviyorum|أحبك|دوستت دارم|אני אוהב אותך|愛してる|사랑해|我爱你|ฉันรักคุณ|Anh yêu em|Aku cinta kamu|Saya cintakan awak|Mahal kita|Nakupenda|Ngiyakuthanda|Ek het jou lief|Is breá liom tú|Rwy'n dy garu di|T'estimo|Maite zaitut|Ma armastan sind|Es tevi mīlu|Aš tave myliu|Të dua|მიყვარხარ|Ես քեզ սիրում եմ|Aloha wau iā ʻoe`.split('|');
+
+/* ---------- 2. TEXT ATLAS: every phrase drawn once into one texture (2 columns x 32 rows) ---------- */
+const SIZE = 2048, ROW = 64, COL = 1024;
+const atlas = document.createElement('canvas');
+atlas.width = atlas.height = SIZE;
+const g = atlas.getContext('2d');
+let cells = [];                       // one {x, y, w} per phrase, in pixels
+function drawAtlas(list) {
+  g.clearRect(0, 0, SIZE, SIZE);
+  g.fillStyle = '#fff';
+  g.textBaseline = 'middle';
+  g.font = '600 46px "EB Garamond","Noto Serif",Georgia,serif';
+  cells = list.map((text, i) => {
+    const x = (i % 2) * COL, y = (i >> 1) * ROW;
+    g.fillText(text, x + 8, y + ROW / 2, COL - 24);
+    return { x, y, w: Math.min(g.measureText(text).width, COL - 24) + 22 };
+  });
+}
+
+/* ---------- 3. SCENE ---------- */
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setClearColor(0x1c050d);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 60);
+const texture = new THREE.CanvasTexture(atlas);
+texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+
+const uniforms = {
+  map: { value: texture },
+  grow: { value: 0 },                 // 0..1: words fly into place
+  bloom: { value: 0 },                // 0..1: bud opens
+  time: { value: 0 },
+  tint: { value: new THREE.Color('#ff6f9c') },
+};
+
+/* ---------- 4. SHADER: bends each word onto a petal, leaf or stem ---------- */
+const vertexShader = `
+  attribute vec4 aSpot;    // s: sideways, v: 0 base..1 tip, word width, word height
+  attribute vec4 aPetal;   // azimuth, length, ring (0 inner..1 outer), kind (0 petal, 1 leaf, 2 stem)
+  attribute vec4 aCell;    // atlas rectangle
+  attribute vec4 aFly;     // scatter offset xyz, delay
+  uniform float grow, bloom, time;
+  varying vec2 vUv;
+  varying vec3 vInfo;      // v, ring, kind
+  varying float vLight;
+
+  vec3 stem(float y) { return vec3(0.22 * sin(y * 0.55), y, 0.12 * sin(y * 0.8)); }
+
+  void main() {
+    float kind = aPetal.w, ring = aPetal.z, L = aPetal.y, az = aPetal.x;
+    vec3 p, N;
+
+    if (kind > 1.5) {                                   // STEM: words climb a tube
+      float y = -5.2 + (aSpot.y * 5.2) + position.x * aSpot.z;
+      float a = aSpot.x + position.y * aSpot.w / 0.1;
+      N = vec3(cos(a), 0.0, sin(a));
+      p = stem(y) + N * 0.1;
+    } else {                                            // PETAL / LEAF: a curved strip
+      float v = max(aSpot.y + position.y * aSpot.w / L, 0.001);
+      float s = aSpot.x + position.x * aSpot.z;
+      // each petal opens slightly after the one outside it
+      float o = kind > 0.5 ? 1.0 : smoothstep(0.0, 1.0, bloom * 1.5 - (1.0 - ring) * 0.5);
+      // start angle and bend of the petal, closed bud -> open flower
+      float a = kind > 0.5 ? 0.95 : mix(0.7, mix(1.3, 0.12, ring), o);
+      float b = kind > 0.5 ? -1.25 : mix(1.45, mix(0.75, -0.5, ring), o);
+      b += 0.03 * sin(time * 0.9 + az * 3.0) * o;       // gentle breathing
+      if (abs(b) < 0.02) b = 0.02;
+      float e = a + b * v;                              // elevation at this point
+      float r = L / b * (sin(e) - sin(a));              // arc of constant bend
+      float h = L / b * (cos(a) - cos(e));
+      float R = kind > 0.5 ? 0.7 : mix(0.55, mix(0.6, 2.1, ring), o);
+      float q = s / R;                                  // cup the petal sideways
+      vec3 out_ = vec3(cos(az), 0.0, sin(az));
+      vec3 side = vec3(-sin(az), 0.0, cos(az));
+      vec3 n = -out_ * sin(e) + vec3(0.0, cos(e), 0.0);
+      N = n * cos(q) - side * sin(q);
+      float ruffle = (kind > 0.5 ? 0.02 : 0.07) * v * v * sin(s * 7.0 + az * 5.0);
+      p = out_ * (r + 0.05 + 0.1 * ring * o) + vec3(0.0, h, 0.0)
+        + side * R * sin(q) + n * (R * (1.0 - cos(q)) + ruffle);
+      if (kind > 0.5) p += stem(ring);                  // leaves store their height in ring
+    }
+
+    float k = smoothstep(aFly.w, aFly.w + 0.25, grow);
+    float away = (1.0 - k) * (1.0 - k);
+    float c = cos(away * 2.5), d = sin(away * 2.5);
+    vec3 fly = aFly.xyz * away;
+    p += vec3(c * fly.x - d * fly.z, fly.y, d * fly.x + c * fly.z);
+
+    vec3 wn = normalize(normalMatrix * N);
+    vLight = 0.58 + 0.5 * abs(dot(wn, normalize(vec3(0.3, 0.7, 0.65))));
+    vInfo = vec3(aSpot.y, ring, kind);
+    vec2 q2 = kind > 1.5 ? position.xy : -position.xy;  // turn petal text so it reads upright from the front
+    vUv = vec2(aCell.x + (q2.x + 0.5) * aCell.z, aCell.y + (q2.y - 0.5) * aCell.w);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  }`;
+
+const fragmentShader = `
+  uniform sampler2D map;
+  uniform vec3 tint;
+  varying vec2 vUv;
+  varying vec3 vInfo;
+  varying float vLight;
+  void main() {
+    float a = smoothstep(0.12, 0.5, texture2D(map, vUv, -0.7).a);
+    if (a < 0.1) discard;
+    // shadows stay saturated: tint * tint is a deeper version of the chosen colour
+    float lit = smoothstep(0.0, 1.0, vInfo.x * 0.75 + (vLight - 0.58) * 0.9 - 0.12);
+    vec3 petal = mix(tint * tint * 0.62, mix(tint, vec3(1.0), 0.42), lit);
+    vec3 green = mix(vec3(0.16, 0.46, 0.27), vec3(0.45, 0.78, 0.46), vInfo.x);
+    gl_FragColor = vec4(vInfo.z > 0.5 ? green * vLight : petal, a);
+  }`;
+
+const material = new THREE.ShaderMaterial({
+  uniforms, vertexShader, fragmentShader, side: THREE.DoubleSide,
+});
+material.alphaToCoverage = true;      // smooth text edges without sorting thousands of words
+
+/* ---------- 5. LAYOUT: fill each petal with lines of text, like a page ---------- */
+let mesh, total = 0, languages = 0, delays = [];
+const LINE = 0.0285;                   // line height. Smaller = more words
+const width = (v, W) => W * (0.22 + 0.78 * Math.pow(v, 0.6)) * Math.sqrt(Math.max(0, 1 - Math.pow(v, 7)));
+const leafWidth = (v, W) => W * Math.pow(Math.sin(Math.PI * Math.pow(v, 0.8)), 0.9);
+
+function build() {
+  const spot = [], petal = [], cell = [], fly = [];
+  delays = [];
+  const used = new Set();
+  let n = 0;
+  const add = (s, v, w, h, az, L, ring, kind, c, i, delay) => {
+    spot.push(s, v, w, h);
+    petal.push(az, L, ring, kind);
+    cell.push(c.x / SIZE, 1 - c.y / SIZE, c.w / SIZE, ROW / SIZE);
+    const t = Math.random() * 6.283, y = Math.random() * 2 - 1, r = 4 + Math.random() * 5;
+    const m = Math.sqrt(1 - y * y);
+    fly.push(r * m * Math.cos(t), r * y, r * m * Math.sin(t), delay);
+    delays.push(delay + 0.2);
+    used.add(i);
+  };
+  const next = () => (n = (n * 1 + 1 + Math.floor(Math.random() * 7)) % cells.length);
+
+  function surface(az, L, W, ring, kind, shape, start, spread) {
+    for (let v = 0.04; v < 0.985; v += LINE * 0.82 / L) {
+      const half = shape(v, W);
+      let s = -half + Math.random() * 0.05;
+      while (s < half) {
+        const i = next(), c = cells[i], w = LINE * c.w / ROW;
+        if (s + w > half + 0.06) break;
+        add(s + w / 2, v, w, LINE, az, L, ring, kind, c, i, start + spread * v + Math.random() * 0.08);
+        s += w;
+      }
+    }
+  }
+
+  // stem: columns of words around a thin tube
+  const COLUMNS = Math.floor(6.283 * 0.1 / LINE);
+  for (let k = 0; k < COLUMNS; k++) {
+    let y = Math.random() * 0.1;
+    while (y < 5.1) {
+      const i = next(), c = cells[i], w = LINE * c.w / ROW;
+      add(k / COLUMNS * 6.283, (y + w / 2) / 5.2, w, LINE, 0, 1, 0, 2, c, i, y / 5.2 * 0.28);
+      y += w;
+    }
+  }
+  // leaves: azimuth, length, width, height on the stem
+  [[0.5, 1.7, 0.42, -1.5], [3.5, 1.9, 0.46, -2.2], [1.9, 1.5, 0.36, -3.1]]
+    .forEach(([az, L, W, y]) => surface(az, L, W, y, 1, leafWidth, 0.2, 0.15));
+  // petals: rings from inside to outside, turned by the golden angle so they never line up
+  const COUNTS = [4, 5, 6, 7, 8, 9, 10, 11];
+  let p = 0;
+  COUNTS.forEach((count, ringIndex) => {
+    const ring = ringIndex / (COUNTS.length - 1);
+    for (let k = 0; k < count; k++, p++) {
+      const L = (0.95 + 1.15 * ring) * (0.94 + Math.random() * 0.12);
+      const az = k / count * 6.283 + ringIndex * 2.4;
+      surface(az, L, 0.38 + 0.46 * ring, ring, 0, width, 0.32 + 0.12 * (1 - ring), 0.2);
+    }
+  });
+
+  const geo = new THREE.InstancedBufferGeometry();
+  const quad = new THREE.PlaneGeometry(1, 1, 4, 1);   // 4 segments so long words can bend
+  geo.index = quad.index;
+  geo.setAttribute('position', quad.attributes.position);
+  Object.entries({ aSpot: spot, aPetal: petal, aCell: cell, aFly: fly }).forEach(([name, data]) =>
+    geo.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(data), 4)));
+  total = delays.length;
+  geo.instanceCount = total;
+  delays.sort((a, b) => a - b);
+  languages = used.size;
+  if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); }
+  mesh = new THREE.Mesh(geo, material);
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+}
+
+/* ---------- 6. ANIMATION ---------- */
+const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const label = document.getElementById('count');
+const ease = x => x < 0 ? 0 : x > 1 ? 1 : x * x * (3 - 2 * x);
+let clock = 0, last = 0, custom = false, turn = 0.4, tilt = 0.62, zoom = 1, spin = 0;
+
+function draw(t) {
+  uniforms.grow.value = Math.min(t / 7, 1);
+  uniforms.bloom.value = ease((t - 6) / 5);
+  uniforms.time.value = still ? 0 : t;
+  const open = uniforms.bloom.value, aspect = camera.aspect;
+  const dist = (6.6 + 1.6 * open) * Math.max(1, 0.8 / aspect) / zoom;
+  const focus = 0.25 - 0.75 * open;
+  camera.position.set(Math.sin(turn) * Math.cos(tilt) * dist, focus + Math.sin(tilt) * dist, Math.cos(turn) * Math.cos(tilt) * dist);
+  camera.lookAt(0, focus, 0);
+  let landed = 0, hi = delays.length;                 // binary search: how many have arrived
+  while (landed < hi) { const m = (landed + hi) >> 1; delays[m] <= uniforms.grow.value ? landed = m + 1 : hi = m; }
+  const text = custom ? `${landed.toLocaleString()} times, just for you` : `${landed.toLocaleString()} times, in ${languages} languages`;
+  if (label.textContent !== text) label.textContent = text;
+  renderer.render(scene, camera);
+}
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  clock += dt;
+  if (!held) { turn += spin + (still ? 0 : dt * 0.16); spin *= 0.94; }
+  draw(clock);
+  requestAnimationFrame(frame);
+}
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+function plant() {
+  const own = document.getElementById('words').value.trim();
+  custom = !!own;
+  drawAtlas(own ? [own] : PHRASES);
+  texture.needsUpdate = true;
+  uniforms.tint.value.set(document.getElementById('tint').value);
+  build();
+  clock = still ? 12 : 0;
+}
+
+/* ---------- 7. CONTROLS: drag, wheel, pinch ---------- */
+const touches = new Map();
+let held = false, gap = 0;
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId);
+  touches.set(e.pointerId, [e.clientX, e.clientY]);
+  held = true; gap = 0; spin = 0;
+});
+canvas.addEventListener('pointermove', e => {
+  const was = touches.get(e.pointerId);
+  if (!was) return;
+  touches.set(e.pointerId, [e.clientX, e.clientY]);
+  if (touches.size === 2) {
+    const [a, b] = [...touches.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (gap) setZoom(d / gap);
+    gap = d;
+  } else {
+    spin = -(e.clientX - was[0]) * 0.006;
+    turn += spin;
+    tilt = Math.max(-0.35, Math.min(1.45, tilt + (e.clientY - was[1]) * 0.006));
+  }
+});
+const release = e => { touches.delete(e.pointerId); held = touches.size > 0; gap = 0; };
+canvas.addEventListener('pointerup', release);
+canvas.addEventListener('pointercancel', release);
+const setZoom = f => zoom = Math.max(0.6, Math.min(5, zoom * f));
+canvas.addEventListener('wheel', e => { e.preventDefault(); setZoom(Math.exp(-e.deltaY * 0.0012)); }, { passive: false });
+document.getElementById('tint').addEventListener('input', e => uniforms.tint.value.set(e.target.value));
+document.getElementById('f').addEventListener('submit', e => { e.preventDefault(); document.activeElement.blur(); plant(); });
+addEventListener('resize', resize);
+
+/* ---------- 8. START (once the font is ready, or after 2.5 s without it) ---------- */
+Promise.race([document.fonts.load('600 46px "EB Garamond"'), new Promise(r => setTimeout(r, 2500))])
+  .catch(() => {}).then(() => { resize(); plant(); requestAnimationFrame(t => { last = t; frame(t); }); });
+window.flower = { draw, view: (a, b, c) => { turn = a; tilt = b; zoom = c; }, info: () => ({ total, languages }) };
+}
+</script>
+</body>
+</html>
